@@ -29,6 +29,20 @@ function update_script() {
     exit
   fi
 
+  # Fetch the package BEFORE stopping the running service. If the APT repo advertises a
+  # version whose .deb is unavailable (e.g. HTTP 403 AccessDenied: a published index entry
+  # pointing at a missing S3 artifact), this fails here while Infisical is still UP, instead
+  # of after the stop — which would otherwise leave the secrets vault offline.
+  msg_info "Fetching latest package"
+  $STD apt update
+  $STD apt install -y --download-only infisical-core
+  msg_ok "Package fetched"
+
+  # From the stop onward the service is down. On ANY failure in this window (backup, install,
+  # reconfigure), bring it back up before deferring to the framework error handler, so a
+  # mid-update failure never leaves Infisical offline.
+  trap 'infisical-ctl start >/dev/null 2>&1 || true; error_handler' ERR
+
   msg_info "Stopping service"
   $STD infisical-ctl stop
   msg_ok "Service stopped"
@@ -40,7 +54,6 @@ function update_script() {
   msg_ok "Created backup"
 
   msg_info "Updating Infisical"
-  $STD apt update
   $STD apt install -y infisical-core
   $STD infisical-ctl reconfigure
   msg_ok "Updated Infisical"
